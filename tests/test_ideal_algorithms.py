@@ -46,3 +46,11 @@ def test_test_primality_with_degree_bound():
     I = Ideal(r, generators)
     syngular.DEGBOUNDs = [4, 6, ]
     assert I.test_primality(verbose=True, iterated_degbound_computation=True, projection_number=192)
+
+
+def test_primality_seminumerical_dimension_sampling():
+    # Referee counterexample: one sample can underestimate the dimension. Fixed by re-sampling.
+    r = Ring('0', ('x', 'y', 'z', 'w'), 'dp')
+    J = Ideal(r, ('x*z', 'x*w', 'y*z', 'y*w'))
+    assert J.test_primality(seminumerical_dim_computation=1, _indepSet_strategy='force-guess', nbr_points=0, seed=13)
+    assert not J.test_primality(seminumerical_dim_computation=5, _indepSet_strategy='force-guess', nbr_points=0, seed=13)

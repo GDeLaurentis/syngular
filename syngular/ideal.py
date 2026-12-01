@@ -6,6 +6,7 @@ import inspect
 import random
 import warnings
 
+from collections import Counter
 from packaging.version import Version
 
 from .tools import execute_singular_command, get_singular_version
@@ -27,8 +28,19 @@ class Ideal(Ideal_Algorithms, Variety_of_Ideal, object):
         self.ring = ring
         self.generators = generators
         self.test_valid_ideal()
+        self.delete_cached_properties()
+
+    def delete_cached_properties(self):
+        for cached_property in self._get_cached_properties_names():
+            delattr(self, cached_property)
         self._dim = None
+        self._observed_dims = Counter()
         self._indepSets = None
+        self._symbolic_gb_time_lower_bound = 0
+
+    def _get_cached_properties_names(self):
+        return [name for name, value in inspect.getmembers(self.__class__)
+                if isinstance(value, functools.cached_property) if name in self.__dict__.keys()]
 
     def test_valid_ideal(self):
         if any(isinstance(entry, (list, tuple)) for entry in self.generators):
@@ -70,15 +82,19 @@ class Ideal(Ideal_Algorithms, Variety_of_Ideal, object):
 
     @property
     def dim(self):
-        if self._dim is None:
-            singular_commands = [f"ring r = {self.ring};",
-                                 f"ideal gb = {','.join(self.groebner_basis)};",
-                                 # f"ideal i = {self};",   # Check which is better
-                                 # "ideal gb = std(i);",   # {','.join(self.groebner_basis)};",
-                                 "print(dim(gb));",
-                                 "$"]
-            output = execute_singular_command(singular_commands)
-            self._dim = int(output)
+        if self._dim is not None:
+            return self._dim
+        if self._observed_dims:
+            return max(self._observed_dims)
+        # symbolic computation follows
+        singular_commands = [f"ring r = {self.ring};",
+                             f"ideal gb = {','.join(self.groebner_basis)};",
+                             # f"ideal i = {self};",   # Check which is better
+                             # "ideal gb = std(i);",   # {','.join(self.groebner_basis)};",
+                             "print(dim(gb));",
+                             "$"]
+        output = execute_singular_command(singular_commands)
+        self._dim = int(output)
         return self._dim
 
     @dim.setter
@@ -87,6 +103,8 @@ class Ideal(Ideal_Algorithms, Variety_of_Ideal, object):
 
     @property
     def dims(self):
+        if self._observed_dims:
+            return set(self._observed_dims)
         return {entry.count(1) for entry in self.indepSets}
 
     @property
@@ -106,20 +124,37 @@ class Ideal(Ideal_Algorithms, Variety_of_Ideal, object):
         singular_commands = [f"ring r = {self.ring};", f"ideal gb = {','.join(self.groebner_basis)};", "print(vdim(gb));", "$"]
         return int(execute_singular_command(singular_commands))
 
-    def guess_indep_set(self):
-        """Guesses an independent set, you can provide codim_upper_bound attribute to help."""
-        equations = self.generators
+    def guess_indep_set(self, dimension_guess=('max', 'step')[0]):
+        """Guess an independent set, optionally using codim_upper_bound.
+        dimension_guess: 'max' uses the greatest observed dimension; 'step' uses the original
+        codimension bound; an integer specifies the dimension explicitly (used during retries).
+        """
+        equations = [eq for eq in self.generators if str(eq) != '0']
         if isinstance(self.ring, QuotientRing):
-            equations += self.ring.ideal.generators
+            equations += [eq for eq in self.ring.ideal.generators if str(eq) != '0']
         n = len(self.ring.variables)
-        m = self.dim if self._dim is not None else (n - self.codim_upper_bound) if hasattr(self, 'codim_upper_bound') else (n - len(equations))
+        if type(dimension_guess) is int:
+            m = dimension_guess
+        elif dimension_guess == 'max' and (self._dim is not None or self._observed_dims):
+            m = self.dim
+        elif dimension_guess in ('max', 'step'):
+            codim_bound = getattr(self, 'codim_upper_bound', min(n, len(equations)))
+            assert 0 <= codim_bound <= min(n, len(equations)), f"Invalid codim_upper_bound: {codim_bound}. Expected between 0 and {min(n, len(equations))}."
+            m = n - min(n, codim_bound)
+        else:
+            raise ValueError(f"Invalid dimension_guess: {dimension_guess}")
+        if not 0 <= m <= n:
+            raise ValueError(f"Invalid dimension guess {m} for a ring with {n} variables.")
         lst = [0] * (n - m) + [1] * m
         equations_variables = [Polynomial(equation, field=Field("rational", 0, 0)).variables for equation in equations]
-        for _ in range(1000):  # discard obviously wrong indep sets: all equations must have at least 1 dependent variable
+        max_attempts = 1000
+        for _ in range(max_attempts):  # discard obviously wrong indep sets: all equations must have at least 1 dependent variable
             random.shuffle(lst)
             guess_dict = dict(zip(map(str, self.ring.variables), lst))
             if all([0 in [guess_dict[variable] for variable in variables] for variables in equations_variables]):
                 break
+        else:
+            raise ValueError(f"Failed to guess an independent set of dimension {m} after {max_attempts} attempts.")
         return tuple(lst)
 
     @functools.cached_property
@@ -409,31 +444,29 @@ class Ideal(Ideal_Algorithms, Variety_of_Ideal, object):
         return "Ideal over Ring\n    " + repr(self.ring) + "\ngenerated by\n    " + str(self)
 
     def to_qring(self, other):
-        if self._dim is not None:
-            dim_in_full_ring = self._dim
-            self.dim_in_full_ring = dim_in_full_ring
-        self.delete_cached_properties()
+        preserve_dim = False
+        if self._dim is not None or self._observed_dims:
+            preserve_dim = set(map(str, other.generators)).issubset(set(map(str, self.generators)))
+            if not preserve_dim:
+                preserve_dim = all(str(g) == '0' for g in self.reduce(other).generators)
+        cached_dim = self._dim
+        observed_dims = self._observed_dims.copy()
         qring = QuotientRing(self.ring, other)
+        self.delete_cached_properties()
         self.ring = qring
+        if preserve_dim:
+            self._dim = cached_dim
+            self._observed_dims = observed_dims
 
     def to_full_ring(self):
         if isinstance(self.ring, QuotientRing):
-            self.delete_cached_properties()
+            cached_dim = self._dim
+            observed_dims = self._observed_dims.copy()
             self.generators = (self.ring.ideal + self).generators
             self.ring = self.ring.ideal.ring
-            if hasattr(self, 'dim_in_full_ring'):
-                self.dim = self.dim_in_full_ring
-                delattr(self, 'dim_in_full_ring')
-
-    def _get_cached_properties_names(self):
-        return [name for name, value in inspect.getmembers(self.__class__)
-                if isinstance(value, functools.cached_property) if name in self.__dict__.keys()]
-
-    def delete_cached_properties(self):
-        for cached_property in self._get_cached_properties_names():
-            delattr(self, cached_property)
-        self._dim = None
-        self._indepSets = None
+            self.delete_cached_properties()
+            self._dim = cached_dim
+            self._observed_dims = observed_dims
 
     def generators_eval(self, **kwargs):
         return [eval(generator.replace("^", "**"), kwargs) for generator in self.generators]

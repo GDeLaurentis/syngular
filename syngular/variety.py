@@ -27,11 +27,18 @@ if version.parse(sympy.__version__) < version.parse('1.14'):
     sympy.nroots(equation, n=mpmath.mp.dps, maxsteps=500)
 
 
+class SliceDimensionError(AssertionError):
+    def __init__(self, slice_dim, guessed_dim):
+        self.slice_dim = slice_dim
+        self.guessed_dim = guessed_dim
+        super().__init__(f"The dimension of the semi-numerical ideal was {slice_dim} instead of zero: the solution is not a set of points.")
+
+
 def retry_to_find_root(max_tries=100):
     def retry_to_find_root_decorator(func):
         @functools.wraps(func)
         def wrapper(self, field, base_point={}, directions=None, valuations=tuple(), indepSetNbr=None, indepSet='guess',
-                    seed=None, verbose=False, directions_analytic_check=False):
+                    seed=None, verbose=False, directions_analytic_check=False, dimension_guess='max'):
 
             if indepSetNbr is not None and indepSet == 'guess':
                 indepSet = indepSetNbr
@@ -40,7 +47,7 @@ def retry_to_find_root(max_tries=100):
                     "Please use 'indepSet' instead.", DeprecationWarning, stacklevel=2
                 )
 
-            if indepSet == 'guess':  # check if indep set can be computed quickly
+            if indepSet == 'guess' and self._symbolic_gb_time_lower_bound < 3:  # check if indep set can be computed quickly
                 if verbose:
                     print("At first try, trying to compute the indepSets. ", end="")
                 with TemporarySetting("syngular", "TIMEOUT", 3):
@@ -50,22 +57,33 @@ def retry_to_find_root(max_tries=100):
                         if verbose:
                             print("IndepSet computation is cheap. Will compute it.")
                     except TimeoutError:
+                        self._symbolic_gb_time_lower_bound = max(self._symbolic_gb_time_lower_bound, 3)
                         if verbose:
                             print("Gave up after 3 seconds. Will proceed with guesses.")
-            elif indepSet in ('force guess', 'force-guess'):
+            elif indepSet in ('guess', 'force guess', 'force-guess'):
                 indepSet = 'guess'
+            elif isinstance(indepSet, str):
+                raise ValueError(f"Invalid string for indepSet: {indepSet}. Expected 'guess', 'force guess' or 'force-guess'.")
+
+            if dimension_guess not in ('max', 'step'):
+                raise ValueError(f"Invalid dimension_guess: {dimension_guess}. Expected 'max' or 'step'.")
+            current_guess = dimension_guess
 
             if base_point != {} and indepSet not in [None, 'guess']:
                 return func(self, field, base_point=base_point, directions=directions, valuations=valuations,
-                            indepSet=indepSet, seed=seed, verbose=verbose, directions_analytic_check=directions_analytic_check)
+                            indepSet=indepSet, seed=seed, verbose=verbose, directions_analytic_check=directions_analytic_check,
+                            dimension_guess=current_guess)
             else:
                 for try_nbr in range(max_tries):
                     try:
                         res = func(self, field, base_point=base_point, directions=directions, valuations=valuations,
-                                   indepSet=indepSet, seed=seed, verbose=verbose, directions_analytic_check=directions_analytic_check)
+                                   indepSet=indepSet, seed=seed, verbose=verbose, directions_analytic_check=directions_analytic_check,
+                                   dimension_guess=current_guess)
                         break
                     except (RootNotInFieldError, RootPrecisionError, NoConvergence, AssertionError,
                             *((TimeoutError, ) if indepSet == "guess" else ())) as e:
+                        if isinstance(e, SliceDimensionError) and indepSet == 'guess' and current_guess != 'max':
+                            current_guess = e.guessed_dim + 1  # step one at a time to allow finding lower-dimensional components
                         if try_nbr != max_tries - 1:
                             if verbose:
                                 print(f"Caught {type(e).__name__}({e}) at try number {try_nbr}, retrying...")
@@ -74,6 +92,8 @@ def retry_to_find_root(max_tries=100):
                                 seed += random.randint(10 ** 5, 10**6)
                             continue
                         else:
+                            if isinstance(e, SliceDimensionError):
+                                raise AssertionError(f"Could not find a solution in {field} after {max_tries} attempts. {e}") from e
                             raise type(e)(f"Could not find a solution in {field} after {max_tries} attempts. {e}")
                 return res
         return wrapper
@@ -85,19 +105,24 @@ class Variety_of_Ideal:
     @with_other_cas_compatible_str
     @retry_to_find_root(max_tries=100)
     def point_on_variety(self, field, base_point={}, directions=None, valuations=tuple(), indepSet='guess',
-                         seed=None, verbose=False, directions_analytic_check=False):
+                         seed=None, verbose=False, directions_analytic_check=False, dimension_guess='max'):
         """Generate a representative point on or close to the variety associated to this ideal.
         The point is 'valuations' away from the exact variety, in the directions specified by 'directions'.
         If 'directions' are not provided, pick the first n=codim simplest generators from 'self'.
         If the ideal is not prime, an irreducible branch will be picked at random.
-        If independent sets are too hard to compute, they will be guessed, you can provide codim_upper_bound to help."""
+        If independent sets are too hard to compute, they will be guessed, you can provide codim_upper_bound to help.
+        `dimension_guess`:
+            - 'max' uses the greatest previously observed dimension, updating it during retries.
+            - 'step' starts from the codimension bound on each call, increasing the guessed dimension one at a time
+               when a positive-dimensional slice is encountered.
+        """
 
         from .ideal import Ideal
         from .qring import QuotientRing
 
         assert all([isinstance(valuation, str) or abs(valuation) >= 0 for valuation in valuations])
         original_self = self
-        self = deepcopy(self)   # don't modify self within this fuanction
+        self = deepcopy(self)   # don't modify self within this function
 
         random.seed(seed)
 
@@ -168,11 +193,11 @@ class Variety_of_Ideal:
 
         # handle independent set
         if indepSet == 'guess':
-            if not hasattr(self, "codim_upper_bound") and directions is not None and directions != []:
+            if not hasattr(self, "codim_upper_bound") and directions:
                 if verbose:
                     print(f"Bounding codim to {len(directions)}, given the orthogonal directions.")
-                self.codim_upper_bound = len(directions)
-            chose_indepSet = self.guess_indep_set()
+                self.codim_upper_bound = min(len(directions), len(self.ring.variables))
+            chose_indepSet = self.guess_indep_set(dimension_guess=dimension_guess)
         elif indepSet is None or isinstance(indepSet, int):
             indepSets = self.indepSets
             codims = set(indepSet.count(0) for indepSet in indepSets)
@@ -227,24 +252,26 @@ class Variety_of_Ideal:
             # determines dimension of original ideal in the full ring from that of the semi-numerical slice
             if iteration == 0 and oSemiNumericalIdeal.dim >= 0:
                 learnt_dimension = chose_indepSet.count(1) + oSemiNumericalIdeal.dim
-                if isinstance(original_self.ring, QuotientRing):
-                    original_self.dim_in_full_ring = learnt_dimension
-                else:
-                    original_self.dim = learnt_dimension
+                original_self._observed_dims[learnt_dimension] += 1
+                if verbose:
+                    print(f"Observed dimension estimate: {learnt_dimension}")
             if iteration == 0 and oSemiNumericalIdeal.dim == 0:
                 if original_self._indepSets is None:
                     original_self.indepSets = [chose_indepSet]
                 elif chose_indepSet not in original_self._indepSets:
                     original_self.indepSets += [chose_indepSet]
 
-            if not oSemiNumericalIdeal.dim == 0:
-                if oSemiNumericalIdeal.dim > 0 and 'guess' in indepSet:
-                    if verbose:
-                        print(f"Determined the actual dimension to be {self.dim}")
-                if oSemiNumericalIdeal.dim > 0:
-                    raise AssertionError(f"The dimension of the semi-numerical ideal was {oSemiNumericalIdeal.dim} instead of zero: the solution is not a set of points.")
-                else:
-                    raise AssertionError(f"The dimension of the semi-numerical ideal was {oSemiNumericalIdeal.dim} instead of zero: no solutions exist.")
+            if oSemiNumericalIdeal.dim > 0:
+                # since we already compute a GB for oSemiNumericalIdeal.dim we can cheaply learn some independent sets.
+                slice_indep_set = dict(zip(depSymbols, oSemiNumericalIdeal.indepSet))
+                lifted_indep_set = tuple(1 if bit else slice_indep_set[str(var)] for bit, var in zip(chose_indepSet, self.ring.variables))
+                if original_self._indepSets is None:
+                    original_self.indepSets = [lifted_indep_set]
+                elif lifted_indep_set not in original_self._indepSets:
+                    original_self._indepSets.append(lifted_indep_set)
+                raise SliceDimensionError(oSemiNumericalIdeal.dim, chose_indepSet.count(1))
+            elif oSemiNumericalIdeal.dim != 0:
+                raise AssertionError(f"The dimension of the semi-numerical ideal was {oSemiNumericalIdeal.dim} instead of zero: no solutions exist.")
 
             root_dicts = lex_groebner_solve(oSemiNumericalIdeal.groebner_basis, prime=prime)
             if verbose:

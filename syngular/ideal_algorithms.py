@@ -132,14 +132,22 @@ class Ideal_Algorithms:
                      seminumerical_dim_computation=False, nbr_points=100,
                      iterated_degbound_computation=False, projection_number=None,
                      fpoly_number=None, astuple=False, required_primary_confirmations=2,
-                     cores=default_cores()):
+                     cores=default_cores(), *, _indepSet_strategy='guess', seed=None):
         """
-        Assumes equidimensionality of input ideal.
-        Returns True if the ideal is prime, False if it is not.
-        If astuple is set to True, return (is_primary, is_prime) bool pair.
-        Raises Inconclusive if it can't decide.
-        Experimental new feature with iterated_degbound_computation=True,
-        may help when ideal is primary and deg-unbounded computation fails.
+        Test whether the ideal is primary and/or prime.
+        Assumes the input ideal is unmixed.
+
+        Returns True if the ideal is prime, False otherwise.
+        If astuple=True, returns (is_primary, is_prime).
+        Raises Inconclusive if the test cannot determine the result.
+
+        seminumerical_dim_computation controls numerical dimension estimation:
+        False disables it, True performs 10 sampling runs, and a non-negative
+        integer specifies the number of runs (0 disables it).
+
+        iterated_degbound_computation=True enables an experimental method that
+        may help the analytic approach when the ideal is primary but the
+        degree-unbounded computation fails.
         """
         # todo: rename projection_number to reflect that it can accept directly an indepSet tuple
         import syngular
@@ -147,6 +155,12 @@ class Ideal_Algorithms:
             raise ValueError("required_primary_confirmations must be at least 1.")
         if seminumerical_dim_computation and iterated_degbound_computation:
             raise Exception("Semi-numerical test and iterated degbound test are exclusive.")
+        if seminumerical_dim_computation is True:
+            seminumerical_dim_computation = 10
+        elif seminumerical_dim_computation is False:
+            seminumerical_dim_computation = 0
+        elif type(seminumerical_dim_computation) is not int or seminumerical_dim_computation < 0:
+            raise ValueError("seminumerical_dim_computation must be a non-negative integer or boolean.")
         # algorithm works over rings, if in a qring convert to the full ring.
         self = deepcopy(self)
         self.to_full_ring()
@@ -312,9 +326,13 @@ class Ideal_Algorithms:
                 # Helps termiante the prime test early, IF the result is True.
                 if factor != '1' and seminumerical_dim_computation:
                     X.codim_upper_bound = self.codim + 1
-                    X.point_on_variety(field, verbose=False)  # learn the dimension of X numerically - possible improvement: verbosity level
-                    assert hasattr(X, '_dim') and isinstance(X._dim, int)
+                    for sample_n in range(seminumerical_dim_computation):
+                        # learn the dimension of X numerically - possible improvement: verbosity level
+                        X.point_on_variety(field, indepSet=_indepSet_strategy, verbose=False,
+                                           seed=None if seed is None else seed + sample_n)
+                    assert X._observed_dims or isinstance(X._dim, int)
                     if verbose:
+                        print(f"Observed dimensions of ideal with f-poly factor: {X._observed_dims}")
                         print(f"Learnt codim of Ideal with f-poly factor, {X.codim}")
                 for deg_bound in syngular.DEGBOUNDs * iterated_degbound_computation:
                     with TemporarySetting("syngular", "DEGBOUND", deg_bound):
