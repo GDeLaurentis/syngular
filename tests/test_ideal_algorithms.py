@@ -53,4 +53,5 @@ def test_primality_seminumerical_dimension_sampling():
     r = Ring('0', ('x', 'y', 'z', 'w'), 'dp')
     J = Ideal(r, ('x*z', 'x*w', 'y*z', 'y*w'))
     assert J.test_primality(seminumerical_dim_computation=1, _indepSet_strategy='force-guess', nbr_points=0, seed=13)
+    assert not J.test_primality(seminumerical_dim_computation=1, _indepSet_strategy='force-guess', nbr_points=0, seed=13, random_linear_slice=True)
     assert not J.test_primality(seminumerical_dim_computation=5, _indepSet_strategy='force-guess', nbr_points=0, seed=13)

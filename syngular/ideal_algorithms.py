@@ -132,7 +132,7 @@ class Ideal_Algorithms:
                      seminumerical_dim_computation=False, nbr_points=100,
                      iterated_degbound_computation=False, projection_number=None,
                      fpoly_number=None, astuple=False, required_primary_confirmations=2,
-                     cores=default_cores(), *, _indepSet_strategy='guess', seed=None):
+                     cores=default_cores(), *, _indepSet_strategy='guess', seed=None, random_linear_slice=False):
         """
         Test whether the ideal is primary and/or prime.
         Assumes the input ideal is unmixed.
@@ -142,7 +142,7 @@ class Ideal_Algorithms:
         Raises Inconclusive if the test cannot determine the result.
 
         seminumerical_dim_computation controls numerical dimension estimation:
-        False disables it, True performs 10 sampling runs, and a non-negative
+        False disables it, True performs 5 sampling runs, and a non-negative
         integer specifies the number of runs (0 disables it).
 
         iterated_degbound_computation=True enables an experimental method that
@@ -156,7 +156,7 @@ class Ideal_Algorithms:
         if seminumerical_dim_computation and iterated_degbound_computation:
             raise Exception("Semi-numerical test and iterated degbound test are exclusive.")
         if seminumerical_dim_computation is True:
-            seminumerical_dim_computation = 10
+            seminumerical_dim_computation = 5
         elif seminumerical_dim_computation is False:
             seminumerical_dim_computation = 0
         elif type(seminumerical_dim_computation) is not int or seminumerical_dim_computation < 0:
@@ -329,7 +329,7 @@ class Ideal_Algorithms:
                     for sample_n in range(seminumerical_dim_computation):
                         # learn the dimension of X numerically - possible improvement: verbosity level
                         X.point_on_variety(field, indepSet=_indepSet_strategy, verbose=False,
-                                           seed=None if seed is None else seed + sample_n)
+                                           seed=None if seed is None else seed + sample_n, random_linear_slice=random_linear_slice)
                     assert X._observed_dims or isinstance(X._dim, int)
                     if verbose:
                         print(f"Observed dimensions of ideal with f-poly factor: {X._observed_dims}")

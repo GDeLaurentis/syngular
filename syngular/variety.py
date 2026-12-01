@@ -38,7 +38,13 @@ def retry_to_find_root(max_tries=100):
     def retry_to_find_root_decorator(func):
         @functools.wraps(func)
         def wrapper(self, field, base_point={}, directions=None, valuations=tuple(), indepSetNbr=None, indepSet='guess',
-                    seed=None, verbose=False, directions_analytic_check=False, dimension_guess='max'):
+                    seed=None, verbose=False, directions_analytic_check=False, dimension_guess='max', random_linear_slice=False):
+
+            if random_linear_slice:
+                if field.name not in ['finite field', 'Fp']:
+                    raise ValueError("Random linear slicing is currently supported only over finite fields.")
+                if base_point:
+                    raise ValueError("Random linear slicing does not support a prescribed base_point.")
 
             if indepSetNbr is not None and indepSet == 'guess':
                 indepSet = indepSetNbr
@@ -72,13 +78,13 @@ def retry_to_find_root(max_tries=100):
             if base_point != {} and indepSet not in [None, 'guess']:
                 return func(self, field, base_point=base_point, directions=directions, valuations=valuations,
                             indepSet=indepSet, seed=seed, verbose=verbose, directions_analytic_check=directions_analytic_check,
-                            dimension_guess=current_guess)
+                            dimension_guess=current_guess, random_linear_slice=random_linear_slice)
             else:
                 for try_nbr in range(max_tries):
                     try:
                         res = func(self, field, base_point=base_point, directions=directions, valuations=valuations,
                                    indepSet=indepSet, seed=seed, verbose=verbose, directions_analytic_check=directions_analytic_check,
-                                   dimension_guess=current_guess)
+                                   dimension_guess=current_guess, random_linear_slice=random_linear_slice)
                         break
                     except (RootNotInFieldError, RootPrecisionError, NoConvergence, AssertionError,
                             *((TimeoutError, ) if indepSet == "guess" else ())) as e:
@@ -105,7 +111,7 @@ class Variety_of_Ideal:
     @with_other_cas_compatible_str
     @retry_to_find_root(max_tries=100)
     def point_on_variety(self, field, base_point={}, directions=None, valuations=tuple(), indepSet='guess',
-                         seed=None, verbose=False, directions_analytic_check=False, dimension_guess='max'):
+                         seed=None, verbose=False, directions_analytic_check=False, dimension_guess='max', random_linear_slice=False):
         """Generate a representative point on or close to the variety associated to this ideal.
         The point is 'valuations' away from the exact variety, in the directions specified by 'directions'.
         If 'directions' are not provided, pick the first n=codim simplest generators from 'self'.
@@ -214,6 +220,7 @@ class Variety_of_Ideal:
             raise NotImplementedError
         indepSymbols = tuple([str(symbol) for i, symbol in enumerate(self.ring.variables) if chose_indepSet[i] == 1])
         depSymbols = tuple([str(symbol)for i, symbol in enumerate(self.ring.variables) if chose_indepSet[i] == 0])
+        cache_indep_set = not random_linear_slice or not indepSymbols
         if verbose:
             print("Chosen indepSet:", chose_indepSet)
             print("indepSymbols:", indepSymbols)
@@ -222,7 +229,15 @@ class Variety_of_Ideal:
 
         # handle the base point, i.e. the values of the independent variables
         if base_point == {}:
-            base_point = {indepSymbol: field.random() for indepSymbol in indepSymbols}
+            if random_linear_slice:
+                base_point = {}
+                for indepSymbol in indepSymbols:
+                    affine_poly = Polynomial(field.random(), field)
+                    for depSymbol in depSymbols:
+                        affine_poly += Polynomial(field.random(), field) * Monomial(depSymbol)
+                    base_point[indepSymbol] = affine_poly
+            else:
+                base_point = {indepSymbol: field.random() for indepSymbol in indepSymbols}
         else:
             base_point = {str(key): field(val) for key, val in base_point.items()}
         base_point |= {depSymbol: Polynomial(depSymbol, field) for depSymbol in depSymbols}
@@ -255,20 +270,20 @@ class Variety_of_Ideal:
                 original_self._observed_dims[learnt_dimension] += 1
                 if verbose:
                     print(f"Observed dimension estimate: {learnt_dimension}")
-            if iteration == 0 and oSemiNumericalIdeal.dim == 0:
+            if iteration == 0 and oSemiNumericalIdeal.dim == 0 and cache_indep_set:
                 if original_self._indepSets is None:
                     original_self.indepSets = [chose_indepSet]
                 elif chose_indepSet not in original_self._indepSets:
                     original_self.indepSets += [chose_indepSet]
 
             if oSemiNumericalIdeal.dim > 0:
-                # since we already compute a GB for oSemiNumericalIdeal.dim we can cheaply learn some independent sets.
-                slice_indep_set = dict(zip(depSymbols, oSemiNumericalIdeal.indepSet))
-                lifted_indep_set = tuple(1 if bit else slice_indep_set[str(var)] for bit, var in zip(chose_indepSet, self.ring.variables))
-                if original_self._indepSets is None:
-                    original_self.indepSets = [lifted_indep_set]
-                elif lifted_indep_set not in original_self._indepSets:
-                    original_self._indepSets.append(lifted_indep_set)
+                if cache_indep_set:  # since we already compute a GB for oSemiNumericalIdeal we can cheaply learn some independent sets
+                    slice_indep_set = dict(zip(depSymbols, oSemiNumericalIdeal.indepSet))
+                    lifted_indep_set = tuple(1 if bit else slice_indep_set[str(var)] for bit, var in zip(chose_indepSet, self.ring.variables))
+                    if original_self._indepSets is None:
+                        original_self.indepSets = [lifted_indep_set]
+                    elif lifted_indep_set not in original_self._indepSets:
+                        original_self._indepSets.append(lifted_indep_set)
                 raise SliceDimensionError(oSemiNumericalIdeal.dim, chose_indepSet.count(1))
             elif oSemiNumericalIdeal.dim != 0:
                 raise AssertionError(f"The dimension of the semi-numerical ideal was {oSemiNumericalIdeal.dim} instead of zero: no solutions exist.")
@@ -351,6 +366,11 @@ class Variety_of_Ideal:
                         break
 
                     oSemiNumericalIdeal = self._semi_numerical_slice(field, directions, valuations, base_point, depSymbols, verbose=False, iteration=iteration + 1)
+
+        if random_linear_slice:
+            substitutions = {symbol: base_point[symbol] for symbol in depSymbols}
+            for symbol in indepSymbols:
+                base_point[symbol] = base_point[symbol].subs(substitutions)
 
         for key, val in base_point.items():
             if val not in field:
