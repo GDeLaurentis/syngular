@@ -2,7 +2,7 @@ import pytest
 import syngular
 
 from syngular import Ideal, Ring
-# from syngular.ideal_algorithms import Inconclusive
+from syngular.ideal_algorithms import Inconclusive
 
 
 def test_extension_contraction():
@@ -55,3 +55,22 @@ def test_primality_seminumerical_dimension_sampling():
     assert J.test_primality(seminumerical_dim_computation=1, _indepSet_strategy='force-guess', nbr_points=0, seed=13)
     assert not J.test_primality(seminumerical_dim_computation=1, _indepSet_strategy='force-guess', nbr_points=0, seed=13, random_linear_slice=True)
     assert not J.test_primality(seminumerical_dim_computation=5, _indepSet_strategy='force-guess', nbr_points=0, seed=13)
+
+
+def test_primality_in_Q():
+    r = Ring('0', ('x', 'y', ), 'dp')
+    J = Ideal(r, ('x^2+y^2', ))
+    assert J.test_primality()
+
+
+def test_primality_zero_dim_over_Q():
+    r = Ring('0', ('x',), 'dp')
+    J = Ideal(r, ('x^2+1',))
+    assert J.test_primality()
+
+
+def test_primality_arithmetic_obstruction():
+    r = Ring('0', ('x', 'y'), 'dp')
+    J = Ideal(r, ('x^4+y^4',))
+    with pytest.raises(Inconclusive, match="No primary zero-dimensional specialisation"):
+        J.test_primality()

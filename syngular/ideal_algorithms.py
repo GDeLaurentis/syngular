@@ -76,12 +76,14 @@ class Ideal_Algorithms:
         r = self.ring
         X = r.variables
         XqU = tuple(entry for entry in X if entry not in U)
+        sympy_zero = sympy.symbols('0')
+        field = (sympy_zero,) + U if U else sympy_zero
         if ordering == "lp":
             r1 = Ring('0', XqU + U, 'lp')
-            r2 = Ring((sympy.symbols('0'), ) + U, XqU, 'lp')
+            r2 = Ring(field, XqU, 'lp')
         elif ordering == "dp":
             r1 = Ring('0', XqU + U, (f'dp({len(XqU)})', f'dp({len(U)})'))
-            r2 = Ring((sympy.symbols('0'), ) + U, XqU, 'dp')
+            r2 = Ring(field, XqU, 'dp')
         else:
             raise ValueError
         string = execute_singular_command(singular_commands_EXT.format(**{"ideal": self, "r": r, "r1": r1, "r2": r2}))
@@ -95,12 +97,14 @@ class Ideal_Algorithms:
         r = self.ring
         X = r.variables
         XqU = tuple(entry for entry in X if entry not in U)
+        sympy_zero = sympy.symbols('0')
+        field = (sympy_zero,) + U if U else sympy_zero
         if ordering == "lp":
             r1 = Ring('0', XqU + U, 'lp')
-            r2 = Ring((sympy.symbols('0'), ) + U, XqU, 'lp')
+            r2 = Ring(field, XqU, 'lp')
         elif ordering == "dp":
             r1 = Ring('0', XqU + U, (f'dp({len(XqU)})', f'dp({len(U)})'))
-            r2 = Ring((sympy.symbols('0'), ) + U, XqU, 'dp')
+            r2 = Ring(field, XqU, 'dp')
         else:
             raise ValueError
         string = execute_singular_command(singular_commands_EXTCONT1.format(**{"extended_ideal": self.extension(U, ordering), "r": r, "r1": r1, "r2": r2}))
@@ -113,12 +117,14 @@ class Ideal_Algorithms:
         r = self.ring
         X = r.variables
         XqU = tuple(entry for entry in X if entry not in U)
+        sympy_zero = sympy.symbols('0')
+        field = (sympy_zero,) + U if U else sympy_zero
         if ordering == "lp":
             # r1 = Ring('0', XqU + U, 'lp')
-            r2 = Ring((sympy.symbols('0'), ) + U, XqU, 'lp')
+            r2 = Ring(field, XqU, 'lp')
         elif ordering == "dp":
             # r1 = Ring('0', XqU + U, (f'dp({len(XqU)})', f'dp({len(U)})'))
-            r2 = Ring((sympy.symbols('0'), ) + U, XqU, 'dp')
+            r2 = Ring(field, XqU, 'dp')
         else:
             raise ValueError
         singular_version = get_singular_version()
@@ -134,7 +140,7 @@ class Ideal_Algorithms:
                      fpoly_number=None, astuple=False, required_primary_confirmations=2,
                      cores=default_cores(), *, _indepSet_strategy='guess', seed=None, random_linear_slice=False):
         """
-        Test whether the ideal is primary and/or prime.
+        Test whether the ideal is primary and/or prime over Q.
         Assumes the input ideal is unmixed.
 
         Returns True if the ideal is prime, False otherwise.
@@ -192,11 +198,11 @@ class Ideal_Algorithms:
             X = self.ring.variables                                            # all variables: X
             U = tuple(var for is_indep, var in zip(indepSet, X) if is_indep)   # independent variables: U
             XqU = tuple(entry for entry in X if entry not in U)                # dependent variables X / U
-            prime = 536870909  # largest prime below 2 ** 29
             required_degree_confirmations = required_primary_confirmations
             previously_found_degree = None
             for degree_confirmation in range(required_degree_confirmations):
-                projection = {entry: randint(1, prime) for entry in U}             # random values for U
+                prime = sympy.randprime(2 ** 28, 2 ** 29)
+                projection = {entry: randint(1, prime - 1) for entry in U}             # random values for U
                 zeroDimSelf = deepcopy(self)
                 zeroDimSelf.generators = [str(sympy.poly(entry.subs(projection), modulus=prime).as_expr())
                                           for entry in sympy.sympify(zeroDimSelf.generators)]
@@ -238,18 +244,19 @@ class Ideal_Algorithms:
             except TimeoutError:
                 f_polys_factors += [['- TIMEDOUT - probably very very long ' * 8000]]
                 continue
-            except Exception as e:
-                if verbose:
-                    print(f"An exception occurred: {e}")
-                f_polys_factors += [['- TIMEDOUT - probably very very long ' * 8000]]
-                continue
         # just keep the one with the smallest greatest factor
         max_lengths = [max(map(len, f_poly_factors)) for f_poly_factors in f_polys_factors]
         easiest_projection_indepSet = lowest_degree_projection_indepSets[max_lengths.index(min(max_lengths))]
         easiest_projection_indepSet_index = self.indepSets.index(easiest_projection_indepSet)
+        smallest_fpoly_factors = f_polys_factors[max_lengths.index(min(max_lengths))]
+        if smallest_fpoly_factors == ['- TIMEDOUT - probably very very long ' * 8000]:
+            raise Inconclusive("Timedout on fpoly factors gathering.")
         if verbose:
             print(f"\neasiest projection is {easiest_projection_indepSet_index}: {easiest_projection_indepSet} of degree {lowest_degree}")
-        smallest_fpoly_factors = f_polys_factors[max_lengths.index(min(max_lengths))]
+        smallest_fpoly_factors = sorted(smallest_fpoly_factors, key=lambda x: len(x))
+        if verbose:
+            print(f"\r smallest f poly factors ({len(smallest_fpoly_factors)}): complexity {sum(map(len, smallest_fpoly_factors))}",
+                  end="                              \n")
         if lowest_degree > 1:
             tries_for_irreducibility = max(100, required_primary_confirmations)
             primary_confirmations = 0
@@ -260,8 +267,8 @@ class Ideal_Algorithms:
                 X = self.ring.variables                                            # all variables: X
                 U = tuple(var for is_indep, var in zip(indepSet, X) if is_indep)   # independent variables: U
                 XqU = tuple(entry for entry in X if entry not in U)                # dependent variables X / U
-                prime = 536870909  # largest prime below 2 ** 29
-                projection = {entry: randint(1, prime) for entry in U}             # random values for U
+                prime = sympy.randprime(2 ** 28, 2 ** 29)
+                projection = {entry: randint(1, prime - 1) for entry in U}             # random values for U
                 zeroDimSelf = deepcopy(self)
                 zeroDimSelf.generators = [str(sympy.poly(entry.subs(projection), modulus=prime).as_expr())
                                           for entry in sympy.sympify(zeroDimSelf.generators)]
@@ -276,15 +283,16 @@ class Ideal_Algorithms:
                         raise Inconclusive("Primary zero dim extensions disagree on radicality.")
                     primary_confirmations += 1
                     if verbose:
-                        print(f"\rWas primary at the chosen point. Confirmation {primary_confirmations}/{required_primary_confirmations}.",
+                        print(f"\rWas primary at the chosen point modulo {prime}. Confirmation {primary_confirmations}/{required_primary_confirmations}.",
                               end="                    ")
                     if primary_confirmations >= required_primary_confirmations:
                         break  # conclusive (statistically)
                 elif verbose:
-                    print(f"\rWas not primary at the chosen point, checking again. At try {i}.", end="")
+                    print(f"\rWas not primary at the chosen point modulo {prime}, checking again. At try {i}.", end="")
             else:
                 if primary_confirmations == 0:
-                    raise Inconclusive(f"Likely not primary, since it was reducible on all {tries_for_irreducibility} zero dim extensions.")
+                    raise Inconclusive(f"No primary zero-dimensional specialisation was found in {tries_for_irreducibility} attempts.\n"
+                                       "The ideal is likely not primary over Q, unless its arithmetic structure prevents primary specialisations.")
                 elif primary_confirmations < required_primary_confirmations:
                     raise Inconclusive(f"Failed to confirm primary, since only {primary_confirmations} out of {required_primary_confirmations}"
                                        f" primary zero dim extensions were found in {tries_for_irreducibility} tries.")
@@ -293,12 +301,6 @@ class Ideal_Algorithms:
             radical = True
         if verbose:
             print(f"The ideal is radical: {radical}")
-        if smallest_fpoly_factors == ['- TIMEDOUT - probably very very long ' * 8000]:
-            raise Inconclusive("Timedout on fpoly factors gathering.")
-        smallest_fpoly_factors = sorted(smallest_fpoly_factors, key=lambda x: len(x))
-        if verbose:
-            print(f"\r smallest f poly factors ({len(smallest_fpoly_factors)}): complexity {sum(map(len, smallest_fpoly_factors))}",
-                  end="                              \n")
         # check that the dimensionality drops when adding each of these factors separately (and hence drops for <ideal, f^s>)
         with TemporarySetting("syngular", "TIMEOUT", timeout_dim):
             self.codim  # just cache it - if seminumerical_dim_computation then it was learnt numerically
