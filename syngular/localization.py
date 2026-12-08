@@ -15,7 +15,7 @@ class PrincipalLocalization:
         self.qring = qring
 
         if factors_are_prime not in (True, False, None):
-            ValueError("factors_are_prime must be True, False or None.")
+            raise ValueError("factors_are_prime must be True, False or None.")
 
         self.factors_are_prime = factors_are_prime
 
