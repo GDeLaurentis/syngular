@@ -17,6 +17,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 
 
+## [0.7.0] - 2026-12-08
+
+### Added
+
+- Optional random affine-linear slicing over finite fields in `Ideal.point_on_variety` and `Ideal.test_primality`.
+- Configurable dimension-guessing strategies and repeated sampling for semi-numerical dimension determination.
+- Configurable number of primary confirmations in `Ideal.test_primality` (`required_primary_confirmations`, defaulting to two).
+- Field constructors `Fp`, `Qp`, `R` and `C`.
+- `Monomial.divides` and `Monomial.lcm` helper methods, polynomial hashing and support for evaluating SymPy expressions through `RingPoint`.
+- `Ideal.vdim` for computing the vector-space dimension of zero-dimensional quotient rings.
+- `Ring.factorize` and `Ring.exact_divide` for polynomial factorisation and exact division.
+- Experimental support for principal localisation and polynomial factorisation in quotient rings.
+
+### Changed
+
+- Semi-numerical dimension determination now records observed dimensions and retains the largest estimate, improving robustness for non-equidimensional ideals.
+- Setting `seminumerical_dim_computation=True` in the primality test now performs five sampling runs. An integer may be supplied to specify the number of runs explicitly.
+- Improved independent-set inference, caching and retry strategies.
+- Finite-field primality testing now uses randomly selected primes in the range `2**28 < p < 2**29` and repeated confirmations to suppress false positives.
+- Clarified the unmixedness assumption, statistical nature and possible inconclusive outcomes of the test for primaryness and primality over the rationals.
+- Modernised packaging metadata and GitHub Actions workflows.
+
+### Fixed
+
+- Mitigated potential underestimation of the dimensions of non-equidimensional auxiliary ideals in semi-numerical primality testing.
+- Dimension-cache preservation and invalidation when converting between polynomial rings and quotient rings.
+- Extension and contraction with empty independent sets.
+- Parsing of multi-digit exponents in the primality test.
+- Monomial normalisation and equality across Unicode and ASCII power representations.
+- Singular command generation, output parsing and exception handling.
+- Explicitly declared the `mpmath` dependency.
+
+### Tests
+
+- Added regression tests for semi-numerical dimension estimation, primality testing over the rationals and arithmetic obstructions to primary specialisations.
+- Added tests for principal localisation, factorisation and exact division.
+
+
 ## [0.6.2] - 2026-11-20
 
 ### Fixed
@@ -282,7 +320,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Primality test, `Ideal.test_primality`.
 
 
-[unreleased]: https://github.com/GDeLaurentis/syngular/compare/v0.6.2...HEAD
+[unreleased]: https://github.com/GDeLaurentis/syngular/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/GDeLaurentis/syngular/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/GDeLaurentis/syngular/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/GDeLaurentis/syngular/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/GDeLaurentis/syngular/compare/v0.5.1...v0.6.0
